@@ -8,22 +8,18 @@
  * Responsibilities:
  *  - requestAnimationFrame game loop
  *  - Spacebar (and tap/click) → flap
- *  - Spawning pipes on a timer
- *  - Delegating physics to lib/gamePhysics.ts
+ *  - Spawning pipes at a fixed interval with random gap positions
+ *  - Delegating physics (gravity, velocity, collision) to lib/gamePhysics.ts
  *  - Delegating rendering to lib/gameRenderer.ts
  *  - Exposing current score + status to parent via onScoreChange / onStatusChange
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { renderFrame } from "@/lib/gameRenderer";
-import { tick, spawnPipe, checkCollision } from "@/lib/gamePhysics";
+import { tick, spawnPipe, resetPipeId } from "@/lib/gamePhysics";
 import {
   CANVAS_W,
   CANVAS_H,
-  BIRD_X,
-  BIRD_H,
-  BIRD_W,
-  GROUND_Y,
   PIPE_SPAWN_INTERVAL,
 } from "@/lib/gameConstants";
 import type { GameState, GameStatus } from "@/lib/gameTypes";
@@ -66,7 +62,7 @@ export default function GameCanvas({ bestScore, onScoreChange, onStatusChange }:
   // Whether the next frame should process a flap
   const flapRef = useRef(false);
 
-  // Pipe spawn timer
+  // Timestamp of the last pipe spawn (0 = not yet spawned in this game)
   const lastSpawnRef = useRef<number>(0);
 
   // Expose status to parent for overlay rendering
@@ -77,12 +73,17 @@ export default function GameCanvas({ bestScore, onScoreChange, onStatusChange }:
     const s = stateRef.current;
 
     if (s.status === "idle") {
-      // First input starts the game
+      // First input starts the game — spawn the first pipe pair immediately so
+      // there's no empty sky during the first 1.6 s.
+      resetPipeId();
       stateRef.current = {
         ...s,
         status: "playing",
         bird: { ...s.bird, vy: -9 },
+        pipes: [spawnPipe()],
       };
+      // Mark spawn time as 0 so the loop initialises it on the next frame.
+      lastSpawnRef.current = 0;
       flapRef.current = false; // initial flap already applied inline above
       setStatus("playing");
       onStatusChange("playing", 0);
@@ -94,9 +95,10 @@ export default function GameCanvas({ bestScore, onScoreChange, onStatusChange }:
     }
 
     if (s.status === "dead") {
-      // Restart
-      stateRef.current = initialState(s.bestScore);
-      stateRef.current.status = "idle";
+      // Restart — reset pipe id counter so keys start fresh
+      resetPipeId();
+      stateRef.current = { ...initialState(s.bestScore), status: "idle" };
+      lastSpawnRef.current = 0;
       flapRef.current = false;
       setStatus("idle");
     }
@@ -130,7 +132,9 @@ export default function GameCanvas({ bestScore, onScoreChange, onStatusChange }:
 
       // ── Pipe spawning (only while playing) ──────────────────────────────
       if (s.status === "playing") {
+        // Initialise spawn timer on the first playing frame
         if (lastSpawnRef.current === 0) lastSpawnRef.current = timestamp;
+
         if (timestamp - lastSpawnRef.current >= PIPE_SPAWN_INTERVAL) {
           lastSpawnRef.current = timestamp;
           s = { ...s, pipes: [...s.pipes, spawnPipe()] };
