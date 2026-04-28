@@ -12,9 +12,13 @@
  *  - Delegating physics (gravity, velocity, collision) to lib/gamePhysics.ts
  *  - Delegating rendering to lib/gameRenderer.ts
  *  - Exposing current score + status to parent via onScoreChange / onStatusChange
+ *
+ * Score/state overlays (start screen, in-game HUD, game-over panel) are drawn
+ * directly on the canvas by gameRenderer.ts, matching the design mockup.
+ * The parent page owns best-score persistence via lib/storage.ts.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { renderFrame } from "@/lib/gameRenderer";
 import { tick, spawnPipe, resetPipeId } from "@/lib/gamePhysics";
 import {
@@ -65,8 +69,20 @@ export default function GameCanvas({ bestScore, onScoreChange, onStatusChange }:
   // Timestamp of the last pipe spawn (0 = not yet spawned in this game)
   const lastSpawnRef = useRef<number>(0);
 
-  // Expose status to parent for overlay rendering
-  const [status, setStatus] = useState<GameStatus>("idle");
+  // Keep stateRef.bestScore in sync with the prop (e.g. after storage loads).
+  // Only update when the game is idle (no risk of mid-game state clobbering).
+  useEffect(() => {
+    const s = stateRef.current;
+    if (s.status === "idle") {
+      stateRef.current = { ...s, bestScore };
+    } else {
+      // Always keep bestScore as the running maximum, even mid-game.
+      stateRef.current = {
+        ...s,
+        bestScore: Math.max(s.bestScore, bestScore),
+      };
+    }
+  }, [bestScore]);
 
   // ── Flap ──────────────────────────────────────────────────────────────────
   const flap = useCallback(() => {
@@ -85,7 +101,6 @@ export default function GameCanvas({ bestScore, onScoreChange, onStatusChange }:
       // Mark spawn time as 0 so the loop initialises it on the next frame.
       lastSpawnRef.current = 0;
       flapRef.current = false; // initial flap already applied inline above
-      setStatus("playing");
       onStatusChange("playing", 0);
       return;
     }
@@ -100,9 +115,10 @@ export default function GameCanvas({ bestScore, onScoreChange, onStatusChange }:
       stateRef.current = { ...initialState(s.bestScore), status: "idle" };
       lastSpawnRef.current = 0;
       flapRef.current = false;
-      setStatus("idle");
+      onStatusChange("idle", 0);
+      onScoreChange(0);
     }
-  }, [onStatusChange]);
+  }, [onStatusChange, onScoreChange]);
 
   // ── Input listeners ──────────────────────────────────────────────────────
   useEffect(() => {
@@ -156,7 +172,6 @@ export default function GameCanvas({ bestScore, onScoreChange, onStatusChange }:
 
       // Notify parent when status changes to dead
       if (next.status === "dead" && s.status !== "dead") {
-        setStatus("dead");
         onStatusChange("dead", next.score);
       }
 
