@@ -14,7 +14,6 @@ import {
   BIRD_W,
   BIRD_H,
   CANVAS_W,
-  CANVAS_H,
   COLLISION_MARGIN,
   ROT_UP_DEG,
   ROT_DOWN_DEG,
@@ -80,8 +79,15 @@ export function stepPipes(pipes: PipePair[]): PipePair[] {
 // ── Spawn a new pipe pair ─────────────────────────────────────────────────────
 
 let _pipeId = 0;
+
+/** Reset the pipe-id counter — call this when a new game starts. */
+export function resetPipeId(): void {
+  _pipeId = 0;
+}
+
 export function spawnPipe(): PipePair {
-  // gapTop: the y-coord where the gap starts. Keep it away from top/bottom.
+  // gapTop: the y-coord where the gap starts. Keep it away from top/bottom edges
+  // so the player always has a reachable gap.
   const minGapTop = 60;
   const maxGapTop = GROUND_Y - PIPE_GAP - 60;
   const gapTop = minGapTop + Math.random() * (maxGapTop - minGapTop);
@@ -90,27 +96,31 @@ export function spawnPipe(): PipePair {
 
 // ── Collision detection ──────────────────────────────────────────────────────
 
+/**
+ * Returns true when the bird's (shrunk) hitbox overlaps a pipe, the ground,
+ * or the ceiling.  COLLISION_MARGIN trims the hitbox on all sides to give the
+ * player a small but fair grace area.
+ */
 export function checkCollision(bird: BirdState, pipes: PipePair[]): boolean {
-  const bLeft = BIRD_X + COLLISION_MARGIN;
-  const bRight = BIRD_X + BIRD_W - COLLISION_MARGIN;
-  const bTop = bird.y - BIRD_H / 2 + COLLISION_MARGIN;
+  const bLeft   = BIRD_X      + COLLISION_MARGIN;
+  const bRight  = BIRD_X + BIRD_W - COLLISION_MARGIN;
+  const bTop    = bird.y - BIRD_H / 2 + COLLISION_MARGIN;
   const bBottom = bird.y + BIRD_H / 2 - COLLISION_MARGIN;
 
   // Ground / ceiling
   if (bBottom >= GROUND_Y) return true;
-  if (bTop <= 0) return true;
+  if (bTop    <= 0)        return true;
 
-  // Pipes
+  // Pipes — only check pairs whose x-range overlaps the bird horizontally
   for (const pipe of pipes) {
-    const pLeft = pipe.x;
+    const pLeft  = pipe.x;
     const pRight = pipe.x + PIPE_W;
 
-    // Only pipes overlapping the bird horizontally matter
     if (bRight < pLeft || bLeft > pRight) continue;
 
     const gapBottom = pipe.gapTop + PIPE_GAP;
 
-    // Hit top pipe (bird top edge above gap) or bottom pipe
+    // Inside gap → no collision; above gap top or below gap bottom → hit
     if (bTop < pipe.gapTop || bBottom > gapBottom) return true;
   }
 
@@ -119,7 +129,14 @@ export function checkCollision(bird: BirdState, pipes: PipePair[]): boolean {
 
 // ── Score ticks ──────────────────────────────────────────────────────────────
 
-export function updateScore(pipes: PipePair[], birdX: number): { pipes: PipePair[]; delta: number } {
+/**
+ * Award one point for each pipe pair whose right edge has passed the bird's
+ * left edge.  Marks the pipe so it's only counted once.
+ */
+export function updateScore(
+  pipes: PipePair[],
+  birdX: number
+): { pipes: PipePair[]; delta: number } {
   let delta = 0;
   const updated = pipes.map((p) => {
     if (!p.scored && p.x + PIPE_W < birdX) {
